@@ -5,6 +5,8 @@ import kotlin.math.min
 import net.minecraft.client.gui.GuiGraphicsExtractor
 
 class MapViewport {
+    internal data class Camera(val centerX: Float, val centerY: Float, val scale: Float)
+
     var width = 0
         private set
 
@@ -36,10 +38,24 @@ class MapViewport {
         offsetY = height / 2f - centerWorldY * scale
     }
 
+    private val fitScale
+        get() = min((width - 32f) / 720f, (height - 32f) / 500f).coerceIn(0.60f, 1.15f)
+
+    internal fun camera() = Camera(worldX(width / 2.0), worldY(height / 2.0), scale)
+
+    internal fun transitionFrom(start: Camera, target: UiRect?, progress: Float) {
+        val x = target?.centerX ?: 360f
+        val y = target?.centerY ?: 250f
+        scale = start.scale + (fitScale - start.scale) * progress
+        centerOn(
+            start.centerX + (x - start.centerX) * progress,
+            start.centerY + (y - start.centerY) * progress,
+        )
+    }
+
     fun fit() {
-        scale = min((width - 32f) / 720f, (height - 32f) / 500f).coerceIn(0.60f, 1.15f)
-        offsetX = (width - 720f * scale) / 2f
-        offsetY = (height - 500f * scale) / 2f
+        scale = fitScale
+        centerOn(360f, 250f)
     }
 
     fun worldX(x: Double): Float = ((x - offsetX) / scale).toFloat()
@@ -51,9 +67,11 @@ class MapViewport {
         offsetY += dy
     }
 
-    fun focus(rect: UiRect) {
-        offsetX = width / 2f - rect.centerX * scale
-        offsetY = height / 2f - rect.centerY * scale
+    fun focus(rect: UiRect) = centerOn(rect.centerX, rect.centerY)
+
+    private fun centerOn(x: Float, y: Float) {
+        offsetX = width / 2f - x * scale
+        offsetY = height / 2f - y * scale
     }
 
     fun zoom(x: Double, y: Double, wheel: Double) {

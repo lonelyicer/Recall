@@ -1,7 +1,6 @@
 package im.ringlo.recall.client.ui.components.map
 
 import im.ringlo.recall.client.ui.RecallDraw
-import im.ringlo.recall.client.ui.RecallSpring
 import im.ringlo.recall.client.ui.UiRect
 import im.ringlo.recall.client.ui.components.BaseComponent
 import im.ringlo.recall.client.ui.components.layout.LayoutBox
@@ -22,14 +21,29 @@ class MapCanvasComponent(
     private val viewport: MapViewport,
     private val onNode: (ContentSnapshot.MapNode) -> Unit,
 ) : BaseComponent("map-canvas") {
-    private val transition = RecallSpring(0.65f).apply { snap(1f) }
+    private data class Focus(val mapId: Identifier, val node: ContentSnapshot.MapNode)
+
+    private class Transition(
+        val outgoing: ContentSnapshot.MapDefinition,
+        val rects: Map<Identifier, UiRect>,
+        val camera: MapViewport.Camera,
+        val reverse: Boolean,
+    ) {
+        var elapsed = 0f
+        val progress
+            get() = RecallDraw.smoothstep(elapsed / DURATION)
+
+        companion object {
+            const val DURATION = 0.34f
+        }
+    }
+
     private var currentMap: ContentSnapshot.MapDefinition? = null
-    private var outgoingMap: ContentSnapshot.MapDefinition? = null
-    private var outgoingRects: Map<Identifier, UiRect> = emptyMap()
+    private var transition: Transition? = null
     private var engine: MapLayoutEngine? = null
-    private var reverse = false
+    private var hasFrame = false
     private var panning = false
-    private var pendingFocus: ContentSnapshot.MapNode? = null
+    private var pendingFocus: Focus? = null
     private var card: NodeCardComponent? = null
 
     fun connectCard(component: NodeCardComponent) {
@@ -41,17 +55,31 @@ class MapCanvasComponent(
         viewport.resize(box.width, box.height)
         val content = snapshot()
         val map = session.currentMap(content)
-        if (map != currentMap) {
-            if (map?.id != currentMap?.id) {
-                outgoingMap = currentMap
-                outgoingRects = currentMap?.nodes?.associate { it.id to nodeRect(it) }.orEmpty()
-                val order = session.currentGuide(content)?.maps.orEmpty()
-                val previousIndex = order.indexOf(currentMap?.id)
-                val nextIndex = order.indexOf(map?.id)
-                reverse = previousIndex >= 0 && nextIndex >= 0 && nextIndex < previousIndex
-                transition.snap(if (outgoingMap == null) 1f else 0f)
-                transition.setTarget(1f)
-                viewport.fit()
+        val previous = currentMap
+        // A second navigation or content reload can supersede a search before it lands.
+        val focus = pendingFocus
+        if (
+            focus != null &&
+                (map?.id != focus.mapId || map !== previous && focus.node !in map.nodes)
+        )
+            pendingFocus = null
+        if (map != previous) {
+            if (map?.id != previous?.id) {
+                transition =
+                    if (hasFrame && previous != null && map != null) {
+                        val order = session.currentGuide(content)?.maps.orEmpty()
+                        val from = order.indexOf(previous.id)
+                        val to = order.indexOf(map.id)
+                        Transition(
+                            previous,
+                            previous.nodes.associate { it.id to nodeRect(it) },
+                            viewport.camera(),
+                            to >= 0 && to < from,
+                        )
+                    } else {
+                        viewport.fit()
+                        null
+                    }
             }
             currentMap = map
             engine = map?.let(::MapLayoutEngine)
@@ -60,45 +88,42 @@ class MapCanvasComponent(
     }
 
     override fun frame(seconds: Float) {
-        transition.tick(seconds)
-        if (transition.settled()) {
-            outgoingMap = null
-            outgoingRects = emptyMap()
-            pendingFocus?.let { node ->
-                viewport.focus(nodeRect(node))
-                onNode(node)
-                pendingFocus = null
-            }
+        hasFrame = true
+        val motion = transition
+        val node = pendingFocus?.node
+        if (motion != null) {
+            motion.elapsed += seconds
+            viewport.transitionFrom(motion.camera, node?.let(::nodeRect), motion.progress)
+            if (motion.elapsed < Transition.DURATION) return
+            transition = null
+        } else if (node != null) {
+            viewport.focus(nodeRect(node))
+        }
+        if (node != null) {
+            pendingFocus = null
+            onNode(node)
         }
     }
 
     fun advanceLayout(seconds: Float) {
-        if (outgoingMap == null)
-            engine?.frame(
-                seconds,
-                { card?.pinned(it) == true || session.selectedNodeId == it },
-                card?.obstacle(),
-            )
+        engine?.frame(
+            seconds,
+            {
+                pendingFocus?.node?.id == it ||
+                    card?.pinned(it) == true ||
+                    session.selectedNodeId == it
+            },
+            card?.obstacle(),
+        )
     }
 
     override fun paint(gui: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
         val map = currentMap ?: return
-        val progress = RecallDraw.smoothstep(transition.value)
+        val motion = transition
         viewport.push(gui)
         try {
-            outgoingMap?.let {
-                drawLayer(gui, it, outgoingRects, progress, false, 1f - progress, mouseX, mouseY)
-            }
-            drawLayer(
-                gui,
-                map,
-                map.nodes.associate { it.id to nodeRect(it) },
-                progress,
-                true,
-                if (outgoingMap == null) 1f else progress,
-                mouseX,
-                mouseY,
-            )
+            if (motion != null) drawLayer(gui, motion.outgoing, false, mouseX, mouseY)
+            drawLayer(gui, map, true, mouseX, mouseY)
         } finally {
             viewport.pop(gui)
         }
@@ -107,18 +132,25 @@ class MapCanvasComponent(
     private fun drawLayer(
         gui: GuiGraphicsExtractor,
         map: ContentSnapshot.MapDefinition,
-        rects: Map<Identifier, UiRect>,
-        progress: Float,
         entering: Boolean,
-        alpha: Float,
         mouseX: Int,
         mouseY: Int,
     ) {
+        val motion = transition
+        val progress = motion?.progress ?: 1f
+        val alpha = if (entering) progress else 1f - progress
         if (alpha <= 0.01f) return
-        val visuals = rects.mapValues { (id, rect) ->
-            if (entering) card?.visualRect(id) ?: flight(rect, progress, true)
-            else flight(rect, progress, false)
-        }
+        val visuals =
+            if (!entering && motion != null) {
+                motion.rects.mapValues { (_, rect) -> flight(rect, progress, false, null) }
+            } else {
+                val target = pendingFocus?.node?.let(::nodeRect)
+                map.nodes.associate { node ->
+                    node.id to
+                        (card?.visualRect(node.id)
+                            ?: flight(nodeRect(node), progress, true, target))
+                }
+            }
         map.edges.forEach { edge ->
             val from = visuals[edge.from] ?: return@forEach
             val to = visuals[edge.to] ?: return@forEach
@@ -142,7 +174,7 @@ class MapCanvasComponent(
             val rect = visuals[node.id] ?: return@forEach
             val hovered =
                 entering &&
-                    outgoingMap == null &&
+                    transition == null &&
                     rect.contains(
                         viewport.worldX(mouseX.toDouble()),
                         viewport.worldY(mouseY.toDouble()),
@@ -170,8 +202,9 @@ class MapCanvasComponent(
         }
     }
 
-    private fun flight(rect: UiRect, progress: Float, entering: Boolean): UiRect {
-        if (outgoingMap == null) return rect
+    private fun flight(rect: UiRect, progress: Float, entering: Boolean, target: UiRect?): UiRect {
+        val motion = transition ?: return rect
+        val reverse = motion.reverse
         val distance =
             if (reverse) {
                 if (entering) 1.7f - 0.7f * progress else 1f - 0.78f * progress
@@ -181,9 +214,11 @@ class MapCanvasComponent(
         val scale =
             if (entering) 0.55f + 0.45f * progress
             else if (reverse) 1f - 0.45f * progress else 1f - 0.25f * progress
+        val pivotX = if (entering) target?.centerX ?: 360f else motion.camera.centerX
+        val pivotY = if (entering) target?.centerY ?: 250f else motion.camera.centerY
         return UiRect(
-            360f + (rect.centerX - 360f) * distance - rect.width * scale / 2f,
-            250f + (rect.centerY - 250f) * distance - rect.height * scale / 2f,
+            pivotX + (rect.centerX - pivotX) * distance - rect.width * scale / 2f,
+            pivotY + (rect.centerY - pivotY) * distance - rect.height * scale / 2f,
             rect.width * scale,
             rect.height * scale,
         )
@@ -193,18 +228,18 @@ class MapCanvasComponent(
         engine?.rect(node) ?: UiRect(node.x + 18f, node.y + 1f, 28f, 28f)
 
     fun containsNode(screenX: Double, screenY: Double): Boolean =
-        outgoingMap == null &&
+        transition == null &&
             currentMap?.nodes?.any {
                 card?.visualRect(it.id) == null &&
                     nodeRect(it).contains(viewport.worldX(screenX), viewport.worldY(screenY))
             } == true
 
     fun focusNode(node: ContentSnapshot.MapNode) {
-        pendingFocus = node
+        pendingFocus = Focus(session.mapId ?: return, node)
     }
 
     override fun onMouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (outgoingMap != null) return true
+        if (transition != null) return true
         if (event.button() != 0 && event.button() != 2) return false
         val x = viewport.worldX(event.x())
         val y = viewport.worldY(event.y())
@@ -234,7 +269,7 @@ class MapCanvasComponent(
         scrollX: Double,
         scrollY: Double,
     ): Boolean {
-        if (outgoingMap == null) viewport.zoom(mouseX, mouseY, scrollY)
+        if (transition == null) viewport.zoom(mouseX, mouseY, scrollY)
         return true
     }
 }

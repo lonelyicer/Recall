@@ -124,6 +124,7 @@ object SceneArguments {
         val result = linkedSetOf<BlockPos>()
         boxes.forEach { element ->
             val box = element.asJsonObject
+            require(box.has("from")) { "Scene selection requires a starting position" }
             val from = position(box, "from")
             val to = if (box.has("to")) position(box, "to") else from
             require(from.x <= to.x && from.y <= to.y && from.z <= to.z) {
@@ -153,4 +154,20 @@ object SceneArguments {
             add(vector.y)
             add(vector.z)
         }
+
+    internal fun color(parameters: JsonObject): Int {
+        val color = parameters.get("color") ?: return 0xffffff
+        if (color.asJsonPrimitive.isNumber) return color.asInt
+        return when (color.asString.lowercase()) {
+            "red" -> 0xff5d6c
+            "green" -> 0x9de06b
+            "blue" -> 0x6bafff
+            "white" -> 0xffffff
+            "black" -> 0x000000
+            "slow" -> 0x9de06b
+            "medium" -> 0xffd36b
+            "fast" -> 0xff5d6c
+            else -> color.asString.removePrefix("#").toInt(16)
+        }
+    }
 }

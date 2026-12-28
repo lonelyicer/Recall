@@ -7,6 +7,7 @@ import im.ringlo.recall.api.scene.SceneArguments
 import im.ringlo.recall.client.scene.instruction.SceneInstructions
 import im.ringlo.recall.client.scene.instruction.ScheduledInstruction
 import im.ringlo.recall.content.ContentSnapshot
+import im.ringlo.recall.content.scene.SceneTimeline
 import java.util.Random
 import net.createmod.catnip.api.client.outliner.Outliner
 import net.createmod.catnip.api.client.render.SuperRenderTypeBuffer
@@ -46,6 +47,7 @@ class SceneInstance(val definition: ContentSnapshot.SceneDefinition, val sourceL
     var cameraOffset = 0f
     var shadow = true
     var finished = false
+    internal var renderFailure: Exception? = null
     var nextUpEnabled = true
     var pointOfInterest = Vec3.ZERO
     var cursor = Vec3.ZERO
@@ -55,6 +57,7 @@ class SceneInstance(val definition: ContentSnapshot.SceneDefinition, val sourceL
     private var elementId = 0
     private var tick = -1L
     private var time = 0f
+    private var unrevealedMain = emptySet<BlockPos>()
     val bounds: AABB
 
     init {
@@ -107,11 +110,34 @@ class SceneInstance(val definition: ContentSnapshot.SceneDefinition, val sourceL
 
     fun select(parameters: JsonObject): Set<BlockPos> =
         SceneArguments.selection(parameters)
-            ?: parameters.get("group")?.asString?.let { section(it).positions }
-            ?: parameters.get("link")?.asString?.let { section(it).positions }
+            ?: parameters.get("group")?.asString?.let(::groupPositions)
+            ?: parameters.get("link")?.asString?.let(::groupPositions)
             ?: world.allPositions.toSet()
 
+    private fun groupPositions(name: String): Set<BlockPos> {
+        val positions = section(name).positions
+        return if (name == "main" && unrevealedMain.isNotEmpty()) positions + unrevealedMain
+        else positions
+    }
+
+    internal fun revealRemainingMain() {
+        if (unrevealedMain.isEmpty()) return
+        section("main").positions += unrevealedMain
+        unrevealedMain = emptySet()
+    }
+
+    internal fun includePlacedBlocks(name: String, positions: Set<BlockPos>) {
+        val target = section(name)
+        // Updating the state of a still-hidden structure block must not reveal it.
+        if (name == "main") target.positions += positions - unrevealedMain
+        else {
+            unrevealedMain -= positions
+            target.positions += positions
+        }
+    }
+
     fun detach(name: String, selected: Set<BlockPos>): SceneSection {
+        if (unrevealedMain.isNotEmpty()) unrevealedMain -= selected
         sections.values.forEach { it.positions -= selected }
         return sections
             .getOrPut(name) { SceneSection(name, emptySet()) }
@@ -148,9 +174,11 @@ class SceneInstance(val definition: ContentSnapshot.SceneDefinition, val sourceL
         nextUpEnabled = true
         pointOfInterest = bounds.center
         basePlate = world.allPositions.filter { it.y == 0 }.toSet()
+        unrevealedMain = emptySet()
         val explicitSections =
             definition.steps.any {
-                it.action.startsWith("world/show_") || it.action == "show_base_plate"
+                it.type.namespace == "recall" &&
+                    (it.action.startsWith("world/show_") || it.action == "show_base_plate")
             }
         definition.blocks
             .groupBy { it.group }
@@ -170,6 +198,11 @@ class SceneInstance(val definition: ContentSnapshot.SceneDefinition, val sourceL
                                 0f
                             else 1f
                         section.frame.pivot = section.bounds().center
+                        // A partial show merges into main. Keep the rest out of its render buffers.
+                        if (explicitSections && name == "main") {
+                            unrevealedMain = section.positions
+                            section.positions = emptySet()
+                        }
                     }
             }
         sections.putIfAbsent("main", SceneSection("main", emptySet()))
@@ -179,7 +212,7 @@ class SceneInstance(val definition: ContentSnapshot.SceneDefinition, val sourceL
     fun seek(seconds: Float) {
         require(seconds.isFinite())
         val target = seconds.coerceIn(0f, definition.duration)
-        val targetTick = (target * 20.0 + .00001).toLong()
+        val targetTick = SceneTimeline.tickAt(target, roundUp = target == definition.duration)
         if (target < time) reset()
         while (tick < targetTick) {
             tick++
@@ -205,7 +238,7 @@ class SceneInstance(val definition: ContentSnapshot.SceneDefinition, val sourceL
         camera: CameraRenderState,
         opacity: Float,
     ) {
-        val partialTick = time * 20f % 1f
+        val partialTick = if (time >= definition.duration) 1f else time * 20f % 1f
         sections.values.forEach {
             it.render(
                 world,

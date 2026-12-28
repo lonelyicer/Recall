@@ -98,10 +98,9 @@ class WorldInstruction(private val step: ContentSnapshot.SceneStep) : SceneInstr
             )
                 scene.world.destroyEffects(pos, old)
             scene.world.setBlock(pos, state, 0)
-            if (action in setOf("set_block", "set_blocks")) {
-                val section = scene.section(SceneArguments.text(p, "link", step.group))
-                section.positions = section.positions + pos
-            }
+        }
+        if (action == "set_block" || action == "set_blocks") {
+            scene.includePlacedBlocks(SceneArguments.text(p, "link", step.group), positions)
         }
     }
 

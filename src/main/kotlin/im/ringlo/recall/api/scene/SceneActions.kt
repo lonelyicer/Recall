@@ -2,7 +2,9 @@ package im.ringlo.recall.api.scene
 
 import com.google.gson.JsonObject
 import im.ringlo.recall.Recall
+import net.minecraft.core.Direction
 import net.minecraft.core.Registry
+import net.minecraft.nbt.TagParser
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.neoforged.bus.api.IEventBus
@@ -107,10 +109,10 @@ object SceneActions {
     /** Animates the scene camera using its camera parameters. */
     val CAMERA = action("camera")
 
-    /** Configures the base plate; requires `size`. */
+    /** Configures the base plate with an integer `size` in `1..128`. */
     val CONFIGURE_BASE_PLATE = action("configure_base_plate", "size")
 
-    /** Sets the scene view scale; requires `scale`. */
+    /** Sets the scene view scale with a positive `scale`. */
     val SCALE_SCENE_VIEW = action("scale_scene_view", "scale")
 
     /** Sets the vertical scene offset; requires `offset_y`. */
@@ -128,10 +130,12 @@ object SceneActions {
     /** Reveals selected blocks and merges them into an existing section. */
     val WORLD_SHOW_SECTION_AND_MERGE = action("world/show_section_and_merge")
 
-    /** Reveals an independent section identified by `link`. */
+    /** Reveals a `selection`, `block`, or `group` as a new section identified by `link`. */
     val WORLD_SHOW_INDEPENDENT_SECTION = action("world/show_independent_section")
 
-    /** Immediately reveals an independent section identified by `link`. */
+    /**
+     * Immediately reveals a `selection`, `block`, or `group` as a new section identified by `link`.
+     */
     val WORLD_SHOW_INDEPENDENT_SECTION_IMMEDIATELY =
         action("world/show_independent_section_immediately")
 
@@ -141,7 +145,7 @@ object SceneActions {
     /** Hides an existing independent section. */
     val WORLD_HIDE_INDEPENDENT_SECTION = action("world/hide_independent_section")
 
-    /** Detaches selected blocks into an independent section identified by `link`. */
+    /** Detaches a `selection`, `block`, or `group` into a new section identified by `link`. */
     val WORLD_MAKE_SECTION_INDEPENDENT = action("world/make_section_independent")
 
     /** Restores selected blocks from the initial structure. */
@@ -294,21 +298,119 @@ object SceneActions {
                 required.forEach {
                     require(parameters.has(it)) { "Action recall:$name requires $it" }
                 }
-                validateParameters(parameters)
+                validateParameters(name, parameters)
             }
         }
 
-    private fun validateParameters(json: JsonObject) {
+    private fun validateParameters(name: String, json: JsonObject) {
         require(json.toString().length <= 32768) { "Scene action parameters are too large" }
-        listOf("offset", "rotation", "anchor", "position", "motion", "from", "to").forEach {
-            SceneArguments.vector(json, it)
+        for ((key, value) in json.entrySet()) {
+            when (key) {
+                "offset",
+                "rotation",
+                "anchor",
+                "position",
+                "motion",
+                "from",
+                "to" -> SceneArguments.vector(json, key)
+                "block" -> SceneArguments.position(json)
+                "yaw",
+                "pitch",
+                "degrees",
+                "scale",
+                "offset_y",
+                "amount",
+                "cycles",
+                "size",
+                "width",
+                "independent_y",
+                "angle",
+                "count" -> SceneArguments.number(json, key)
+                "text",
+                "group",
+                "link",
+                "slot",
+                "state",
+                "pose",
+                "property",
+                "input",
+                "pointing",
+                "translation",
+                "variant",
+                "particle" -> SceneArguments.text(json, key)
+                "enabled",
+                "keyframe",
+                "near_target",
+                "sneaking",
+                "ctrl",
+                "within_block",
+                "particles",
+                "remove" ->
+                    require(value.isJsonPrimitive && value.asJsonPrimitive.isBoolean) {
+                        "$name requires a boolean $key"
+                    }
+                "item",
+                "entity",
+                "block_entity" ->
+                    require(
+                        value.isJsonPrimitive &&
+                            value.asJsonPrimitive.isString &&
+                            Identifier.tryParse(value.asString)?.path?.isNotEmpty() == true
+                    ) {
+                        "Invalid $key ID in $name: $value"
+                    }
+                "side",
+                "direction" -> Direction.valueOf(SceneArguments.text(json, key).uppercase())
+                "nbt" ->
+                    TagParser.parseCompoundFully(
+                        if (value.isJsonPrimitive) value.asString else value.toString()
+                    )
+                "color" -> if (!name.startsWith("effects/")) SceneArguments.color(json)
+            }
         }
-        if (json.has("block")) SceneArguments.position(json)
-        SceneArguments.selection(json)
-        listOf("yaw", "pitch", "degrees", "scale", "offset_y", "amount", "cycles", "size", "width")
-            .forEach { SceneArguments.number(json, it) }
-        listOf("text", "group", "link", "slot", "state", "pose", "property").forEach {
-            SceneArguments.text(json, it)
+        val selection = SceneArguments.selection(json)
+        when (name) {
+            "scale_scene_view" ->
+                require(SceneArguments.number(json, "scale") > 0f) {
+                    "Scene scale must be positive"
+                }
+            "configure_base_plate" -> {
+                val size = SceneArguments.number(json, "size")
+                require(size in 1f..128f && size == size.toInt().toFloat()) {
+                    "Invalid base plate size"
+                }
+                SceneArguments.number(json, "x")
+                SceneArguments.number(json, "z")
+            }
+            "world/show_independent_section",
+            "world/show_independent_section_immediately",
+            "world/make_section_independent" -> {
+                require(SceneArguments.text(json, "link").isNotBlank()) {
+                    "$name requires a new link"
+                }
+                require(selection != null || json.has("group")) {
+                    "$name requires a selection, block or source group"
+                }
+            }
+            "world/modify_block",
+            "world/modify_blocks" -> {
+                require(
+                    json.getAsJsonObject("properties").entrySet().all { it.value.isJsonPrimitive }
+                ) {
+                    "Invalid block properties"
+                }
+            }
+            "special/create_birb",
+            "special/change_birb_pose" -> {
+                require(
+                    SceneArguments.text(json, "pose", "face_point_of_interest") in
+                        setOf("dance", "flappy", "face_point_of_interest", "face_cursor")
+                ) {
+                    "Unknown parrot pose"
+                }
+            }
+            "effects/indicate_redstone",
+            "effects/create_redstone_particles" -> json.get("color")?.asInt
         }
     }
 

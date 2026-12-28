@@ -3,11 +3,11 @@ package im.ringlo.recall.client.scene.instruction
 import im.ringlo.recall.api.client.scene.SceneInstruction
 import im.ringlo.recall.client.scene.SceneInstance
 import im.ringlo.recall.content.ContentSnapshot
-import kotlin.math.ceil
+import im.ringlo.recall.content.scene.SceneTimeline
 
 class ScheduledInstruction(val step: ContentSnapshot.SceneStep, val instruction: SceneInstruction) {
-    val startTick = ceil(step.time * 20.0 - 0.00001).toLong().coerceAtLeast(0)
-    private val durationTicks = ceil(step.duration * 20.0 - 0.00001).toLong().coerceAtLeast(0)
+    val startTick = SceneTimeline.tickAt(step.time)
+    private val durationTicks = SceneTimeline.tickAt(step.time + step.duration) - startTick
     private var started = false
     private var finished = false
 

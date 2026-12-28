@@ -35,6 +35,28 @@ data class RecallContentPayload(
         val STREAM_CODEC: StreamCodec<RegistryFriendlyByteBuf, RecallContentPayload> =
             StreamCodec.ofMember(RecallContentPayload::encode, ::decode)
 
+        fun split(epoch: Long, revision: Long, json: String): List<RecallContentPayload> {
+            val parts = mutableListOf<String>()
+            var start = 0
+            while (start < json.length) {
+                require(parts.size < MAX_CHUNKS) { "Recall snapshot exceeds the chunk limit" }
+                var end = minOf(start + MAX_CHUNK_LENGTH, json.length)
+                // Each part is independently encoded as UTF-8 by writeUtf.
+                if (
+                    end < json.length &&
+                        json[end - 1].isHighSurrogate() &&
+                        json[end].isLowSurrogate()
+                ) {
+                    end--
+                }
+                parts += json.substring(start, end)
+                start = end
+            }
+            return parts.mapIndexed { index, part ->
+                RecallContentPayload(epoch, revision, index, parts.size, part)
+            }
+        }
+
         private fun decode(buffer: RegistryFriendlyByteBuf): RecallContentPayload =
             RecallContentPayload(
                 buffer.readVarLong(),

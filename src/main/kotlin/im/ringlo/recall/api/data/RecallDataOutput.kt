@@ -180,7 +180,7 @@ internal constructor(
 
     internal fun validate() {
         val content = ContentSnapshot(0L, guides, maps, scenes, articles)
-        ContentResources.load(resources, content)
+        ContentCodec.encodeSnapshot(ContentResources.load(resources, content))
     }
 
     internal fun save(output: PackOutput, cache: CachedOutput): CompletableFuture<*> {

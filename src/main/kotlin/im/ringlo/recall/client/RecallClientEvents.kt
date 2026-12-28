@@ -7,6 +7,7 @@ import im.ringlo.recall.client.ui.components.nodecard.markdown.MarkdownImages
 import im.ringlo.recall.content.ClientContentStore
 import im.ringlo.recall.network.RecallContentPayload
 import im.ringlo.recall.network.RecallTransferAssembler
+import net.minecraft.client.Minecraft
 import net.neoforged.api.distmarker.Dist
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
@@ -36,6 +37,7 @@ object RecallClientEvents {
     @SubscribeEvent
     fun registerPayloads(event: RegisterClientPayloadHandlersEvent) {
         event.register(RecallContentPayload.TYPE) { payload, context ->
+            if (context.listener() !== Minecraft.getInstance().connection) return@register
             try {
                 RecallTransferAssembler.accept(payload)
             } catch (exception: Exception) {

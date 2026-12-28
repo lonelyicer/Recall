@@ -17,7 +17,6 @@ class SectionInstruction(private val step: ContentSnapshot.SceneStep) : SceneIns
 
     override fun start(scene: SceneInstance) {
         val name = SceneArguments.text(parameters, "link", step.group)
-        val selected = scene.select(parameters)
         section =
             when (action) {
                 "world/show_section",
@@ -27,14 +26,15 @@ class SectionInstruction(private val step: ContentSnapshot.SceneStep) : SceneIns
                     merge =
                         if (action == "world/hide_section") null
                         else scene.section(if (parameters.has("link")) name else "main")
-                    scene.detach("@${scene.nextElementId()}", selected)
+                    scene.detach("@${scene.nextElementId()}", scene.select(parameters))
                 }
                 "world/show_independent_section",
                 "world/show_independent_section_immediately",
-                "world/make_section_independent" -> scene.detach(name, selected)
+                "world/make_section_independent" -> scene.detach(name, scene.select(parameters))
                 else -> scene.section(name)
             }
         val section = section!!
+        if (action == "reveal" && name == "main") scene.revealRemainingMain()
         when (action) {
             "move",
             "world/move_section" -> start = section.frame.offset

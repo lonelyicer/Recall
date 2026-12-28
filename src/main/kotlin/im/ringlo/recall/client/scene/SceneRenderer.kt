@@ -17,6 +17,7 @@ class SceneRenderer(buffer: MultiBufferSource.BufferSource) :
     override fun getTextureLabel(): String = "recall:scene"
 
     override fun renderToTexture(state: SceneRenderState, pose: PoseStack) {
+        if (state.scene.renderFailure != null) return
         val gameRenderer = Minecraft.getInstance().gameRenderer
         val dispatcher = gameRenderer.featureRenderDispatcher
         val buffer = DefaultSuperRenderTypeBuffer.getInstance()
@@ -25,15 +26,19 @@ class SceneRenderer(buffer: MultiBufferSource.BufferSource) :
         try {
             pose.setIdentity()
             pose.mulPose(state.transform)
-            state.scene.render(
-                buffer,
-                dispatcher.submitNodeStorage,
-                pose,
-                state.time,
-                state.camera,
-                state.opacity,
-            )
-            buffer.draw()
+            try {
+                state.scene.render(
+                    buffer,
+                    dispatcher.submitNodeStorage,
+                    pose,
+                    state.time,
+                    state.camera,
+                    state.opacity,
+                )
+            } finally {
+                // Flush the shared Catnip buffers even if the scene submitted only part of a frame.
+                buffer.draw()
+            }
             if (state.scene.shadow && state.scene.basePlate.isNotEmpty()) {
                 val base = state.scene.basePlate
                 val size =
@@ -62,6 +67,10 @@ class SceneRenderer(buffer: MultiBufferSource.BufferSource) :
             dispatcher.renderAllFeatures()
             bufferSource.endBatch()
             state.scene.world.particles.render(pose, state.camera, state.time * 20f % 1f)
+        } catch (exception: Exception) {
+            // This pass runs after GUI extraction. Let the preview retire the failed scene.
+            state.scene.renderFailure = exception
+            dispatcher.submitNodeStorage.clear()
         } finally {
             pose.popPose()
             gameRenderer.lighting.setupFor(Lighting.Entry.ITEMS_3D)

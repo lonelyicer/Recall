@@ -107,6 +107,7 @@ class ScenePreviewComponent(
     }
 
     private fun resetPlayback() {
+        if (failed) return
         seekToTime(0f)
         transform.reset()
         playing = true
@@ -117,13 +118,15 @@ class ScenePreviewComponent(
     }
 
     fun togglePlayback() {
+        if (failed) return
         if (!playing && time >= totalTime) time = 0f
         playing = !playing
     }
 
     override fun seekToTime(seconds: Float) {
+        if (failed || !seconds.isFinite()) return
+        // Execute both manual seeks and automatic playback in the guarded render path.
         time = seconds.coerceIn(0f, totalTime)
-        instance?.seek(time)
     }
 
     private fun install(scene: ContentSnapshot.SceneDefinition): SceneInstance? {
@@ -144,6 +147,7 @@ class ScenePreviewComponent(
                 instance = SceneInstance(scene, level)
             } catch (exception: Exception) {
                 failed = true
+                playing = false
                 Recall.LOGGER.error("Could not load Recall scene {}", scene.id, exception)
             }
         }
@@ -190,83 +194,86 @@ class ScenePreviewComponent(
                 gui.peekScissorStack()?.intersection(rect)
                     ?: if (gui.peekScissorStack() == null) rect else null
             }
-        var liveScene: SceneInstance? = null
         if (
-            visibleViewport != null && visibleViewport.width() > 0 && visibleViewport.height() > 0
-        ) {
-            liveScene = install(scene)
-            if (liveScene != null && scene.blocks.isNotEmpty()) {
-                try {
-                    liveScene.seek(time)
-                    transform.sceneYaw = liveScene.cameraYaw
-                    transform.scenePitch = liveScene.cameraPitch
-                    transform.sceneScale = liveScene.cameraScale
-                    transform.sceneOffset = liveScene.cameraOffset
-                    val scale = Minecraft.getInstance().window.guiScale
-                    val matrix =
-                        transform.matrix(liveScene.bounds, bounds.width, bounds.height, scale)
-                    val pointer =
-                        Vector3f(
-                            (mouseX - left) * scale.toFloat(),
-                            (bottom - mouseY) * scale.toFloat(),
-                            -600f,
-                        )
-                    Matrix4f(matrix).invert().transformPosition(pointer)
-                    liveScene.cursor =
-                        Vec3(pointer.x.toDouble(), pointer.y.toDouble(), pointer.z.toDouble())
-                    gui.submitPictureInPictureRenderState(
-                        SceneRenderState(
-                            liveScene,
-                            time,
-                            matrix,
-                            transform.camera(liveScene.bounds),
-                            opacity,
-                            Matrix3x2f(gui.pose()),
-                            viewport,
-                            visibleViewport,
-                        )
+            visibleViewport == null || visibleViewport.width() <= 0 || visibleViewport.height() <= 0
+        )
+            return
+        val liveScene = install(scene)
+        if (liveScene != null && scene.blocks.isNotEmpty()) {
+            try {
+                liveScene.renderFailure?.let { throw it }
+                liveScene.seek(time)
+                transform.sceneYaw = liveScene.cameraYaw
+                transform.scenePitch = liveScene.cameraPitch
+                transform.sceneScale = liveScene.cameraScale
+                transform.sceneOffset = liveScene.cameraOffset
+                val scale = Minecraft.getInstance().window.guiScale
+                val matrix = transform.matrix(liveScene.bounds, bounds.width, bounds.height, scale)
+                val pointer =
+                    Vector3f(
+                        (mouseX - left) * scale.toFloat(),
+                        (bottom - mouseY) * scale.toFloat(),
+                        -600f,
                     )
-                } catch (exception: Exception) {
-                    failed = true
-                    playing = false
-                    instance?.close()
-                    instance = null
-                    liveScene = null
-                    Recall.LOGGER.error(
-                        "Could not execute Recall scene {} at {}",
-                        scene.id,
+                Matrix4f(matrix).invert().transformPosition(pointer)
+                liveScene.cursor =
+                    Vec3(pointer.x.toDouble(), pointer.y.toDouble(), pointer.z.toDouble())
+                gui.submitPictureInPictureRenderState(
+                    SceneRenderState(
+                        liveScene,
                         time,
-                        exception,
+                        matrix,
+                        transform.camera(liveScene.bounds),
+                        opacity,
+                        Matrix3x2f(gui.pose()),
+                        viewport,
+                        visibleViewport,
                     )
+                )
+                gui.nextStratum()
+                if (!expanded)
+                    gui.outline(left, top, bounds.width, bounds.height, color(0x907B7B9A.toInt()))
+                gui.enableScissor(
+                    viewport.left(),
+                    viewport.top(),
+                    viewport.right(),
+                    viewport.bottom(),
+                )
+                try {
+                    liveScene.overlays.values.forEach { it.extract(gui, viewport, matrix, scale) }
+                } finally {
+                    gui.disableScissor()
                 }
+                return
+            } catch (exception: Exception) {
+                failed = true
+                playing = false
+                liveScene.renderFailure = exception
+                liveScene.close()
+                instance = null
+                Recall.LOGGER.error(
+                    "Could not execute Recall scene {} at {}",
+                    scene.id,
+                    time,
+                    exception,
+                )
             }
         }
 
         gui.nextStratum()
         if (!expanded)
             gui.outline(left, top, bounds.width, bounds.height, color(0x907B7B9A.toInt()))
-        if (liveScene != null) {
-            gui.enableScissor(viewport.left(), viewport.top(), viewport.right(), viewport.bottom())
-            try {
-                val scale = Minecraft.getInstance().window.guiScale
-                val matrix = transform.matrix(liveScene.bounds, bounds.width, bounds.height, scale)
-                liveScene.overlays.values.forEach { it.extract(gui, viewport, matrix, scale) }
-            } finally {
-                gui.disableScissor()
-            }
-        } else {
-            val message =
-                if (failed) "Scene unavailable"
-                else if (scene.blocks.isEmpty()) "No scene blocks"
-                else "Join a world to view this scene"
-            gui.text(
-                font,
-                font.plainSubstrByWidth(message, (bounds.width - 16).coerceAtLeast(1)),
-                left + 8,
-                top + 32,
-                color(RecallDraw.MUTED),
-            )
-        }
+        val message =
+            if (failed) "Scene unavailable"
+            else if (scene.blocks.isEmpty()) "No scene blocks"
+            else "Join a world to view this scene"
+        gui.text(
+            font,
+            font.plainSubstrByWidth(message, (bounds.width - 16).coerceAtLeast(1)),
+            left + 8,
+            top + 32,
+            color(RecallDraw.MUTED),
+        )
     }
 
     override fun onMouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {

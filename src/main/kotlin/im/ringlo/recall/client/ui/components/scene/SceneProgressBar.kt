@@ -4,6 +4,7 @@ import im.ringlo.recall.client.ui.RecallDraw
 import im.ringlo.recall.client.ui.UiRect
 import im.ringlo.recall.client.ui.components.BaseComponent
 import im.ringlo.recall.client.ui.components.layout.LayoutBox
+import kotlin.math.abs
 import net.createmod.catnip.api.animation.LerpedFloat
 import net.createmod.catnip.api.client.gui.UIRenderHelper
 import net.createmod.catnip.api.theme.Color
@@ -59,23 +60,28 @@ class SceneProgressBar(
             )
     }
 
-    private fun hovered(mouseX: Double, mouseY: Double): Boolean =
-        playback.keyframes.isNotEmpty() &&
-            playback.totalTime > 0 &&
-            mouseX >= trackX &&
-            mouseX < trackX + trackWidth + 4 &&
-            mouseY >= trackY - 3 &&
-            mouseY < trackY + 21
+    private fun markerPosition(time: Float): Int =
+        (time / playback.totalTime * (trackWidth + 2)).toInt()
 
-    private fun hoveredKeyframeIndex(mouseX: Double): Int {
-        if (playback.keyframes.isEmpty() || playback.totalTime <= 0) return -1
-        val clickedAtTime =
-            ((mouseX - trackX) / (trackWidth + 4).toDouble() * playback.totalTime).toInt()
-        val lastKeyframeTime = playback.keyframes.last()
-        val diffToEnd = playback.totalTime - clickedAtTime
-        val diffToLast = clickedAtTime - lastKeyframeTime
-        if (diffToEnd > 0 && diffToEnd < diffToLast / 2) return playback.keyframes.size
-        return playback.keyframes.indexOfLast { it <= clickedAtTime }
+    private fun hoveredTime(mouseX: Double, mouseY: Double, keyframes: List<Float>): Float? {
+        if (
+            keyframes.isEmpty() ||
+                playback.totalTime <= 0 ||
+                mouseX < trackX - 2 ||
+                mouseX >= trackX + trackWidth + 2 ||
+                mouseY < trackY - 3 ||
+                mouseY >= trackY + 21
+        )
+            return null
+        // The track starts at trackX - 2 and each marker is two pixels wide.
+        val x = mouseX - (trackX - 1)
+        fun distance(time: Float) = abs(x - markerPosition(time))
+        val nearest = keyframes.minBy(::distance)
+        return when {
+            distance(0f) < distance(nearest) -> 0f
+            distance(playback.totalTime) < distance(nearest) -> playback.totalTime
+            else -> nearest
+        }
     }
 
     override fun paint(
@@ -100,18 +106,15 @@ class SceneProgressBar(
         gradient(gui, 0, 3, 1, 4, RecallDraw.withAlpha(0x50AAAADD, alpha))
         pose.popMatrix()
 
-        val hoverIndex =
-            if (hovered(mouseX.toDouble(), mouseY.toDouble()))
-                hoveredKeyframeIndex(mouseX.toDouble())
-            else -2
-        if (hoverIndex == -1) marker(gui, true, 0f, 0, alpha)
-        else if (hoverIndex == playback.keyframes.size)
-            marker(gui, true, playback.totalTime, trackWidth + 4, alpha)
-        if (playback.totalTime > 0)
-            playback.keyframes.forEachIndexed { index, time ->
-                val position = (time / playback.totalTime * (trackWidth + 2)).toInt()
-                marker(gui, index == hoverIndex, time, position, alpha)
+        if (playback.totalTime > 0) {
+            val keyframes = playback.keyframes
+            val hovered = hoveredTime(mouseX.toDouble(), mouseY.toDouble(), keyframes)
+            if (hovered != null && hovered !in keyframes)
+                marker(gui, true, hovered, markerPosition(hovered), alpha)
+            keyframes.forEach { time ->
+                marker(gui, time == hovered, time, markerPosition(time), alpha)
             }
+        }
         pose.popMatrix()
     }
 
@@ -197,12 +200,9 @@ class SceneProgressBar(
     }
 
     override fun onMouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (event.button() != 0 || !hovered(event.x(), event.y())) return false
-        when (val index = hoveredKeyframeIndex(event.x())) {
-            -1 -> playback.seekToTime(0f)
-            playback.keyframes.size -> playback.seekToTime(playback.totalTime)
-            else -> playback.seekToTime(playback.keyframes[index])
-        }
+        if (event.button() != 0) return false
+        val time = hoveredTime(event.x(), event.y(), playback.keyframes) ?: return false
+        playback.seekToTime(time)
         return true
     }
 }

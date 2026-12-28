@@ -3,29 +3,35 @@ package im.ringlo.recall.content
 import java.util.concurrent.atomic.AtomicReference
 
 object ClientContentStore {
-    private val current = AtomicReference(ContentSnapshot.empty())
-    @Volatile private var epoch = 0L
+    private data class State(
+        val epoch: Long? = null,
+        val snapshot: ContentSnapshot = ContentSnapshot.empty(),
+    )
 
-    fun snapshot(): ContentSnapshot = current.get()
+    private val current = AtomicReference(State())
 
-    fun connectionEpoch(): Long = epoch
+    fun snapshot(): ContentSnapshot = current.get().snapshot
+
+    fun connectionEpoch(): Long = current.get().epoch ?: 0L
 
     fun installIfNew(incomingEpoch: Long, snapshot: ContentSnapshot) {
-        if (
-            incomingEpoch > epoch ||
-                incomingEpoch == epoch && snapshot.revision >= current.get().revision
-        ) {
-            install(incomingEpoch, snapshot)
+        // Server epochs are opaque. Only revisions within the current connection are ordered.
+        current.updateAndGet { previous ->
+            if (
+                previous.epoch == null ||
+                    previous.epoch == incomingEpoch &&
+                        snapshot.revision > previous.snapshot.revision
+            )
+                State(incomingEpoch, snapshot)
+            else previous
         }
     }
 
     fun install(connectionEpoch: Long, snapshot: ContentSnapshot) {
-        epoch = connectionEpoch
-        current.set(snapshot)
+        current.set(State(connectionEpoch, snapshot))
     }
 
     fun clear() {
-        epoch++
-        current.set(ContentSnapshot.empty())
+        current.set(State())
     }
 }

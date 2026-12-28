@@ -144,20 +144,6 @@ class SceneOverlay(private val step: ContentSnapshot.SceneStep) {
     }
 
     companion object {
-        fun color(parameters: com.google.gson.JsonObject): Int {
-            val color = parameters.get("color") ?: return 0xffffff
-            if (color.asJsonPrimitive.isNumber) return color.asInt
-            return when (color.asString.lowercase()) {
-                "red" -> 0xff5d6c
-                "green" -> 0x9de06b
-                "blue" -> 0x6bafff
-                "white" -> 0xffffff
-                "black" -> 0x000000
-                "slow" -> 0x9de06b
-                "medium" -> 0xffd36b
-                "fast" -> 0xff5d6c
-                else -> color.asString.removePrefix("#").toInt(16)
-            }
-        }
+        fun color(parameters: com.google.gson.JsonObject): Int = SceneArguments.color(parameters)
     }
 }

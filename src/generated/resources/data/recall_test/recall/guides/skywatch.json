@@ -1,0 +1,9 @@
+{
+  "icon": "minecraft:spyglass",
+  "id": "recall_test:skywatch",
+  "maps": [
+    "recall_test:ridge_trail"
+  ],
+  "subtitle": "A night on the ridge above camp.",
+  "title": "Skywatch Journal"
+}

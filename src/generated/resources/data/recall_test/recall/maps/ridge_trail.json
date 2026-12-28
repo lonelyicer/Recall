@@ -1,0 +1,52 @@
+{
+  "edges": [
+    {
+      "from": "recall_test:trailhead",
+      "kind": "route",
+      "to": "recall_test:lookout"
+    },
+    {
+      "from": "recall_test:lookout",
+      "kind": "route",
+      "to": "recall_test:dawn_watch"
+    }
+  ],
+  "id": "recall_test:ridge_trail",
+  "nodes": [
+    {
+      "articles": [
+        "recall_test:lantern_trail"
+      ],
+      "id": "recall_test:trailhead",
+      "item": "minecraft:lantern",
+      "summary": "Follow the lanterns from camp to the ridge.",
+      "title": "Lantern Trail",
+      "x": 128.0,
+      "y": 292.0
+    },
+    {
+      "articles": [
+        "recall_test:spyglass_notes"
+      ],
+      "id": "recall_test:lookout",
+      "item": "minecraft:spyglass",
+      "summary": "Use the spyglass to find the old tower.",
+      "title": "Ridge Lookout",
+      "x": 328.0,
+      "y": 132.0
+    },
+    {
+      "articles": [
+        "recall_test:watch_log"
+      ],
+      "id": "recall_test:dawn_watch",
+      "item": "minecraft:clock",
+      "summary": "Record the last signal before sunrise.",
+      "title": "Dawn Watch",
+      "x": 528.0,
+      "y": 292.0
+    }
+  ],
+  "start_node": "recall_test:trailhead",
+  "title": "Ridge Trail"
+}

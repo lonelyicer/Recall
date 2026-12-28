@@ -85,6 +85,7 @@ class RecallTestContentProvider(output: PackOutput, resources: ResourceManager) 
                 startNode = content.id("camp"),
             )
         )
+        skywatchJournal(content)
         content.scene(content.id("descent_intro"), zeroLayer = 1) {
             action(SceneActions.TITLE) { addProperty("text", "Descent Preview") }
             action(SceneActions.REVEAL, duration = .6f) {
@@ -127,6 +128,64 @@ class RecallTestContentProvider(output: PackOutput, resources: ResourceManager) 
             action(SceneActions.REVEAL, at = 8.5f, duration = .6f) { addProperty("group", "route") }
             action(SceneActions.WAIT, at = 9.1f, duration = .9f)
         }
+    }
+
+    private fun skywatchJournal(content: RecallDataOutput) {
+        val trail = content.id("ridge_trail")
+        val trailhead = content.id("trailhead")
+        val lookout = content.id("lookout")
+        val watch = content.id("dawn_watch")
+        content.guide(
+            ContentSnapshot.Guide(
+                id = content.id("skywatch"),
+                title = "Skywatch Journal",
+                subtitle = "A night on the ridge above camp.",
+                maps = listOf(trail),
+                icon = BuiltInRegistries.ITEM.getKey(Items.SPYGLASS),
+            )
+        )
+        content.map(
+            ContentSnapshot.MapDefinition(
+                id = trail,
+                title = "Ridge Trail",
+                nodes =
+                    listOf(
+                        ContentSnapshot.MapNode(
+                            id = trailhead,
+                            articleIds = listOf(content.id("lantern_trail")),
+                            x = 128f,
+                            y = 292f,
+                            title = "Lantern Trail",
+                            summary = "Follow the lanterns from camp to the ridge.",
+                            item = BuiltInRegistries.ITEM.getKey(Items.LANTERN),
+                        ),
+                        ContentSnapshot.MapNode(
+                            id = lookout,
+                            articleIds = listOf(content.id("spyglass_notes")),
+                            x = 328f,
+                            y = 132f,
+                            title = "Ridge Lookout",
+                            summary = "Use the spyglass to find the old tower.",
+                            item = BuiltInRegistries.ITEM.getKey(Items.SPYGLASS),
+                        ),
+                        ContentSnapshot.MapNode(
+                            id = watch,
+                            articleIds = listOf(content.id("watch_log")),
+                            x = 528f,
+                            y = 292f,
+                            title = "Dawn Watch",
+                            summary = "Record the last signal before sunrise.",
+                            item = BuiltInRegistries.ITEM.getKey(Items.CLOCK),
+                        ),
+                    ),
+                edges =
+                    listOf(
+                        ContentSnapshot.MapEdge(trailhead, lookout, "route"),
+                        ContentSnapshot.MapEdge(lookout, watch, "route"),
+                    ),
+                startNode = trailhead,
+            )
+        )
     }
 
     private fun JsonObject.vector(key: String, vararg coordinates: Number) {

@@ -56,6 +56,7 @@ class MapCanvasComponent(
     }
 
     private var currentMap: ContentSnapshot.MapDefinition? = null
+    private var currentGuideId: Identifier? = null
     private var transition: Transition? = null
     private var engine: MapLayoutEngine? = null
     private var hasFrame = false
@@ -73,6 +74,8 @@ class MapCanvasComponent(
         val content = snapshot()
         val map = session.currentMap(content)
         val previous = currentMap
+        val switchingGuide = currentGuideId != session.guideId
+        currentGuideId = session.guideId
         // A second navigation or content reload can supersede a search before it lands.
         val focus = pendingFocus
         if (
@@ -84,7 +87,7 @@ class MapCanvasComponent(
             val nextEngine = map?.let(::MapLayoutEngine)
             if (map?.id != previous?.id) {
                 transition =
-                    if (hasFrame && previous != null && map != null) {
+                    if (hasFrame && !switchingGuide && previous != null && map != null) {
                         val order = session.currentGuide(content)?.maps.orEmpty()
                         val from = order.indexOf(previous.id)
                         val to = order.indexOf(map.id)

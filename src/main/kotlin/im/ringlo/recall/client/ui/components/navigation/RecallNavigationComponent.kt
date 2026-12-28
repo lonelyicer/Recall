@@ -10,11 +10,11 @@ import kotlin.math.min
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.resources.Identifier
 
 class RecallNavigationComponent(
     private val font: Font,
     private val session: RecallNavigationSession,
-    private val onGuide: (ContentSnapshot.Guide) -> Unit,
     private val onMap: (ContentSnapshot.MapDefinition) -> Unit,
 ) : BaseComponent("navigation") {
     var nodeAt: (Double, Double) -> Boolean = { _, _ -> false }
@@ -22,6 +22,7 @@ class RecallNavigationComponent(
     override fun hitTest(x: Double, y: Double): Boolean = bounds.contains(x, y) && !nodeAt(x, y)
 
     private var maps: List<ContentSnapshot.MapDefinition> = emptyList()
+    private var guideId: Identifier? = null
     private var scroll = 0f
     private var dragging = false
     private var dragOffset = 0f
@@ -50,6 +51,12 @@ class RecallNavigationComponent(
         super.layout(box)
         val snapshot = ClientContentStore.snapshot()
         maps = session.currentGuide(snapshot)?.maps.orEmpty().mapNotNull(snapshot.maps::get)
+        if (guideId != session.guideId) {
+            guideId = session.guideId
+            dragging = false
+            val index = maps.indexOfFirst { it.id == session.mapId }
+            scroll = ((index + 1) * 16f - bounds.height).coerceAtLeast(0f)
+        }
         scroll = scroll.coerceIn(0f, maxScroll)
         clip =
             UiRect(

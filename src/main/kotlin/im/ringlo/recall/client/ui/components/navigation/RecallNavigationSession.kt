@@ -31,7 +31,8 @@ class RecallNavigationSession {
         if (mapId != previousMapId) clearNode()
         val node = currentNode(snapshot)
         if (node == null) clearNode()
-        if (selectedArticleId !in node?.articleIds.orEmpty()) selectedArticleId = null
+        val articleId = selectedArticleId ?: return
+        if (articleId !in node?.articleIds.orEmpty()) selectedArticleId = null
     }
 
     fun selectGuide(guide: ContentSnapshot.Guide) {

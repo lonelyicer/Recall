@@ -5,10 +5,10 @@ on:
     inputs:
       changelog:
         description: Release notes (Markdown)
-        required: true
+        required: false
         type: string
       dry_run:
-        description: Preview only, without uploading any files
+        description: Preview only
         type: boolean
         default: true
 

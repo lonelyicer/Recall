@@ -6,6 +6,7 @@ plugins {
 	id 'org.jetbrains.kotlin.jvm' version '2.4.20'
 	id 'org.jetbrains.dokka' version '2.3.1'
 	id 'com.diffplug.spotless' version '8.10.2'
+	id "me.modmuss50.mod-publish-plugin" version "2.2.1"
 }
 
 def release = providers.environmentVariable("RELEASE")
@@ -227,6 +228,37 @@ publishing {
 				password = providers.environmentVariable("MAVEN_PASSWORD").orNull
 			}
 		}
+	}
+}
+
+publishMods {
+	file = jar.archiveFile
+	type = STABLE
+	changelog = providers.environmentVariable("CHANGELOG").orElse("Release ${project.version}")
+	dryRun = providers.environmentVariable("DRY_RUN").map { it.toBoolean() }.orElse(false)
+	modLoaders.add("neoforge")
+
+	curseforge {
+		projectId = "1912162"
+		projectSlug = "recall-guide"
+		accessToken = providers.environmentVariable("CURSEFORGE_TOKEN")
+		minecraftVersions.add(minecraft_version)
+		client = true
+		server = true
+		requires("kotlin-for-forge")
+	}
+
+	modrinth {
+		projectId = "utelVfha"
+		accessToken = providers.environmentVariable("MODRINTH_TOKEN")
+		minecraftVersions.add(minecraft_version)
+		requires("kotlin-for-forge")
+	}
+
+	github {
+		repository = "lonelyicer/Recall"
+		accessToken = providers.environmentVariable("GITHUB_TOKEN")
+		commitish = providers.environmentVariable("GITHUB_SHA").orElse("26.1.2-NeoForge")
 	}
 }
 

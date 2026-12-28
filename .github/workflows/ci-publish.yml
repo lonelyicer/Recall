@@ -1,0 +1,56 @@
+name: CI (Publish)
+
+on:
+  workflow_dispatch:
+    inputs:
+      changelog:
+        description: Release notes (Markdown)
+        required: true
+        type: string
+      dry_run:
+        description: Preview only, without uploading any files
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency: publish-mods
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE: 'true'
+      CHANGELOG: ${{ inputs.changelog }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+
+      - name: Check
+        env:
+          DRY_RUN: 'true'
+        run: ./gradlew check publishMods --no-daemon --no-configuration-cache
+
+      - name: Publish with Gradle
+        if: ${{ !inputs.dry_run }}
+        env:
+          DRY_RUN: 'false'
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          : "${CURSEFORGE_TOKEN:?Missing CURSEFORGE_TOKEN secret}"
+          : "${MODRINTH_TOKEN:?Missing MODRINTH_TOKEN secret}"
+          : "${GITHUB_TOKEN:?Missing GitHub Actions token}"
+          ./gradlew publishMods --no-daemon --no-configuration-cache

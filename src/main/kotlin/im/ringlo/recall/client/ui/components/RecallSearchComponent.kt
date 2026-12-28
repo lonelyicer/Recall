@@ -2,165 +2,194 @@ package im.ringlo.recall.client.ui.components
 
 import com.mojang.blaze3d.platform.InputConstants
 import im.ringlo.recall.client.ui.RecallDraw
+import im.ringlo.recall.client.ui.RecallSpring
 import im.ringlo.recall.client.ui.UiRect
 import im.ringlo.recall.client.ui.components.layout.LayoutBox
-import im.ringlo.recall.client.ui.components.navigation.RecallNavigationSession
-import im.ringlo.recall.content.ClientContentStore
 import im.ringlo.recall.content.ContentSnapshot
+import kotlin.math.roundToInt
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.input.CharacterEvent
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.client.input.PreeditEvent
+import net.minecraft.network.chat.Component
 
 class RecallSearchComponent(
     private val font: Font,
-    private val session: RecallNavigationSession,
-    private val onHit: (ContentSnapshot.MapDefinition, ContentSnapshot.MapNode) -> Unit,
+    onHit: (ContentSnapshot.MapDefinition, ContentSnapshot.MapNode) -> Unit,
 ) : BaseComponent("search") {
-    private var query = ""
-    private var searchFocused = false
-    private var cachedQuery = ""
-    private var revision = Long.MIN_VALUE
-    private var results: List<Pair<ContentSnapshot.MapDefinition, ContentSnapshot.MapNode>> =
-        emptyList()
-    private val popupTop
-        get() = bounds.y - results.size * 16 - 6
+    private val expansion = RecallSpring(0.22f)
+    private val bar = LayoutBox()
+    private val hint = Component.translatable("gui.recipebook.search_hint")
+    private var pinned = false
+    private var waitForExit = false
+    private val results =
+        add(
+            SearchResultsComponent(font) { map, node ->
+                dismiss()
+                onHit(map, node)
+            }
+        )
+    private val input =
+        EditBox(font, 1, font.lineHeight, hint).apply {
+            isBordered = false
+            setMaxLength(80)
+            setTextColor(RecallDraw.TEXT)
+            setResponder {
+                if (it.isNotEmpty()) pinned = true
+                results.search(it)
+            }
+        }
 
     override fun layout(box: LayoutBox) {
         super.layout(box)
-        refreshResults()
+        input.width = (bounds.width - 30).coerceAtLeast(1)
+        input.y = bounds.y + (bounds.height - font.lineHeight + 1) / 2
+        results.search(input.value)
+        placeBar()
     }
+
+    private fun placeBar() {
+        bar.width = bounds.height + ((bounds.width - bounds.height) * expansion.value).roundToInt()
+        bar.x = bounds.x + (bounds.width - bar.width) / 2
+        bar.y = bounds.y
+        bar.height = bounds.height
+        if (input.x != bar.x + 21) input.x = bar.x + 21
+    }
+
+    override fun frame(seconds: Float) {
+        expansion.setTarget(if (input.isFocused) 1f else 0f)
+        expansion.tick(seconds)
+        placeBar()
+        results.place(bar, seconds)
+    }
+
+    public override fun hitTest(x: Double, y: Double) =
+        bar.contains(x, y) || results.bounds.contains(x, y)
 
     override fun paint(gui: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
+        val hovered = hitTest(mouseX.toDouble(), mouseY.toDouble())
+        if (!hovered) waitForExit = false
+        val active = pinned || hovered && !waitForExit
+        if (input.isFocused != active) input.isFocused = active
+
         gui.nextStratum()
-        refreshResults()
-        gui.fill(bounds.x, bounds.y, bounds.right, bounds.bottom, 0xE0000000.toInt())
-        gui.outline(bounds.x, bounds.y, bounds.width, bounds.height, 0xFFB0B0B0.toInt())
-        val text = if (query.isBlank()) "SEARCH" else query
-        gui.enableScissor(bounds.x + 7, bounds.y + 1, bounds.right - 7, bounds.bottom - 1)
-        gui.text(
-            font,
-            font.plainSubstrByWidth(text, bounds.width - 14),
-            bounds.x + 7,
-            bounds.y + 6,
-            if (query.isBlank()) 0x8890909A.toInt() else RecallDraw.TEXT,
+        val alpha = expansion.value
+        if (alpha > 0f) {
+            val panel =
+                UiRect(
+                    bar.x + 4f,
+                    results.bounds.y + 4f,
+                    bar.width - 8f,
+                    bar.height + results.bounds.height - 8f,
+                )
+            RecallDraw.box(gui, panel, pinned, alpha)
+            if (results.visible)
+                gui.fill(
+                    bar.x + 4,
+                    bar.y,
+                    bar.right - 4,
+                    bar.y + 1,
+                    RecallDraw.withAlpha(0x30C0C0FF, alpha),
+                )
+        }
+        drawMagnifier(
+            gui,
+            bar.x + 5,
+            bar.y + 5,
+            RecallDraw.withAlpha(RecallDraw.ACCENT, 0.55f + 0.45f * alpha),
         )
-        if (searchFocused && System.nanoTime() / 500_000_000L % 2 == 0L)
-            gui.fill(
-                bounds.x + 7 + font.width(query).coerceAtMost(bounds.width - 15),
-                bounds.y + 5,
-                bounds.x + 8 + font.width(query).coerceAtMost(bounds.width - 15),
-                bounds.y + 14,
-                RecallDraw.TEXT,
-            )
+        if (bar.width < 32) return
+        gui.enableScissor(input.x - 1, bar.y + 2, bar.right - 4, bar.bottom - 2)
+        if (pinned) input.extractRenderState(gui, mouseX, mouseY, partialTick)
+        else gui.text(font, hint, input.x, input.y, RecallDraw.withAlpha(RecallDraw.MUTED, alpha))
         gui.disableScissor()
-        if (results.isEmpty()) return
-        gui.fill(bounds.x, popupTop, bounds.right, bounds.y - 2, 0xD0101010.toInt())
-        results.forEachIndexed { index, (_, node) ->
-            val row = resultRect(index)
-            if (row.contains(mouseX.toFloat(), mouseY.toFloat()))
-                RecallDraw.rect(gui, row, 0x70404040)
-            RecallDraw.drawItem(gui, node.item, UiRect(bounds.x + 5f, row.top + 1f, 14f, 14f))
-            RecallDraw.text(
-                gui,
-                font,
-                font.plainSubstrByWidth(node.title, bounds.width - 26),
-                bounds.x + 23f,
-                row.top + 3f,
-                RecallDraw.TEXT,
-            )
-        }
     }
 
-    private fun resultRect(index: Int) =
-        UiRect(bounds.x + 2f, popupTop + 2f + index * 16f, bounds.width - 4f, 14f)
-
-    override fun hitTest(x: Double, y: Double) =
-        bounds.contains(x, y) ||
-            results.isNotEmpty() &&
-                x >= bounds.x &&
-                x < bounds.right &&
-                y >= popupTop &&
-                y < bounds.y
-
-    fun blurOutside(x: Double, y: Double) {
-        if (!hitTest(x, y)) searchFocused = false
+    private fun drawMagnifier(gui: GuiGraphicsExtractor, x: Int, y: Int, color: Int) {
+        gui.fill(x + 2, y, x + 5, y + 1, color)
+        gui.fill(x + 2, y + 6, x + 5, y + 7, color)
+        gui.fill(x, y + 2, x + 1, y + 5, color)
+        gui.fill(x + 6, y + 2, x + 7, y + 5, color)
+        gui.fill(x + 1, y + 1, x + 2, y + 2, color)
+        gui.fill(x + 5, y + 1, x + 6, y + 2, color)
+        gui.fill(x + 1, y + 5, x + 2, y + 6, color)
+        gui.fill(x + 5, y + 5, x + 7, y + 6, color)
+        for (i in 6..8) gui.fill(x + i - 1, y + i, x + i + 2, y + i + 1, color)
+        gui.fill(x + 8, y + 9, x + 10, y + 10, color)
     }
 
-    private fun refreshResults() {
-        val snapshot = ClientContentStore.snapshot()
-        val normalized = query.trim().lowercase()
-        if (revision == snapshot.revision && cachedQuery == normalized) return
-        revision = snapshot.revision
-        cachedQuery = normalized
-        if (normalized.isBlank()) {
-            results = emptyList()
-            return
-        }
-        val articles = snapshot.articles
-        val maps =
-            snapshot.guides.values
-                .asSequence()
-                .flatMap { it.maps.asSequence() }
-                .mapNotNull(snapshot.maps::get)
-        results =
-            maps
-                .flatMap { map ->
-                    map.nodes
-                        .asSequence()
-                        .filter { node ->
-                            node.title.contains(normalized, true) ||
-                                node.summary.contains(normalized, true) ||
-                                node.articleIds.any { id ->
-                                    articles[id]?.let {
-                                        it.title.contains(normalized, true) ||
-                                            it.body.contains(normalized, true) ||
-                                            it.tags.any { tag -> tag.contains(normalized, true) }
-                                    } == true
-                                }
-                        }
-                        .map { map to it }
-                }
-                .take(8)
-                .toList()
+    private fun focusInput() {
+        pinned = true
+        waitForExit = false
+        if (!input.isFocused) input.isFocused = true
     }
 
-    private fun activate(result: Pair<ContentSnapshot.MapDefinition, ContentSnapshot.MapNode>) {
-        query = ""
-        searchFocused = false
-        refreshResults()
-        onHit(result.first, result.second)
+    fun dismiss() {
+        if (!input.isFocused) return
+        input.isFocused = false
+        input.value = ""
+        pinned = false
+        waitForExit = true
+    }
+
+    override fun dispose() {
+        dismiss()
+        super.dispose()
     }
 
     override fun onMouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (event.button() != 0) return false
-        results.forEachIndexed { index, result ->
-            if (resultRect(index).contains(event.x().toFloat(), event.y().toFloat())) {
-                activate(result)
-                return true
-            }
+        if (event.button() == 0 && bar.contains(event.x(), event.y())) {
+            focusInput()
+            input.onClick(event, doubleClick)
         }
-        searchFocused = true
+        return true
+    }
+
+    override fun onMouseDragged(event: MouseButtonEvent, dragX: Double, dragY: Double) =
+        pinned && input.mouseDragged(event, dragX, dragY)
+
+    override fun onMouseScrolled(
+        mouseX: Double,
+        mouseY: Double,
+        scrollX: Double,
+        scrollY: Double,
+    ): Boolean {
+        results.scroll(mouseX, mouseY, scrollY)
         return true
     }
 
     override fun onKeyPressed(event: KeyEvent): Boolean {
-        if (!searchFocused) return false
-        when (event.key()) {
-            InputConstants.KEY_BACKSPACE -> query = query.dropLast(1)
-            InputConstants.KEY_ESCAPE -> searchFocused = false
-            InputConstants.KEY_RETURN -> results.firstOrNull()?.let(::activate)
-            else -> return false
+        if (
+            event.key() == InputConstants.KEY_F &&
+                event.hasControlDown() &&
+                !event.hasAltDown() &&
+                !event.hasShiftDown()
+        ) {
+            focusInput()
+            input.moveCursorToEnd(false)
+            input.setHighlightPos(0)
+            return true
         }
-        refreshResults()
+        if (!input.isFocused) return false
+        when (event.key()) {
+            InputConstants.KEY_ESCAPE -> dismiss()
+            InputConstants.KEY_UP -> results.move(-1)
+            InputConstants.KEY_DOWN -> results.move(1)
+            InputConstants.KEY_RETURN,
+            InputConstants.KEY_NUMPADENTER -> results.choose()
+            else -> return input.keyPressed(event)
+        }
         return true
     }
 
-    override fun onCharTyped(event: CharacterEvent): Boolean {
-        if (!searchFocused || !event.isAllowedChatCharacter || query.length >= 80) return false
-        query += event.codepointAsString()
-        refreshResults()
-        return true
+    override fun onCharTyped(event: CharacterEvent) = input.charTyped(event)
+
+    fun preeditUpdated(event: PreeditEvent?): Boolean {
+        if (!input.isFocused) return false
+        if (event != null) pinned = true
+        return input.preeditUpdated(event)
     }
 }

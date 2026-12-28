@@ -16,6 +16,7 @@ import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.client.input.PreeditEvent
 import net.minecraft.resources.Identifier
 
 class RecallRoot(font: Font) : BaseComponent("recall-root") {
@@ -32,7 +33,7 @@ class RecallRoot(font: Font) : BaseComponent("recall-root") {
     private val card =
         add(NodeCardComponent(font, session, ClientContentStore::snapshot, viewport, map::nodeRect))
     private val header = add(RecallHeaderComponent(font, session, ClientContentStore::snapshot))
-    private val search = add(RecallSearchComponent(font, session, ::focusSearchResult))
+    private val search = add(RecallSearchComponent(font, ::focusSearchResult))
     private val fullscreen = add(SceneFullscreenComponent())
 
     fun openItem(item: Identifier) {
@@ -91,12 +92,24 @@ class RecallRoot(font: Font) : BaseComponent("recall-root") {
         )
         header.layout(LayoutBox(box.x + 16, box.y + 16, (box.width - 32).coerceAtLeast(0), 44))
         card.layout(LayoutBox(box.x, box.y, box.width, box.height))
-        search.layout(LayoutBox(box.x + (box.width - 128) / 2, box.bottom - 26, 128, 20))
+        val searchWidth = minOf(168, (box.width - 16).coerceAtLeast(20))
+        search.layout(
+            LayoutBox(box.x + (box.width - searchWidth) / 2, box.bottom - 26, searchWidth, 20)
+        )
         fullscreen.layout(LayoutBox(box.x, box.y, box.width, box.height))
     }
 
-    override fun paint(gui: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
+    override fun extract(gui: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
+        if (!visible) return
         gui.fill(0, 0, bounds.width, bounds.height, 0xB0101012.toInt())
+        // A node behind the search panel must not queue a tooltip over the results.
+        val overSearch = search.hitTest(mouseX.toDouble(), mouseY.toDouble())
+        children.forEach { child ->
+            val covered =
+                child !== fullscreen && (fullscreen.visible || overSearch && child !== search)
+            if (covered) child.extract(gui, -10000, -10000, partialTick)
+            else child.extract(gui, mouseX, mouseY, partialTick)
+        }
     }
 
     override fun frame(seconds: Float) {
@@ -105,9 +118,12 @@ class RecallRoot(font: Font) : BaseComponent("recall-root") {
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (!fullscreen.visible) search.blurOutside(event.x(), event.y())
+        if (!fullscreen.visible && !search.hitTest(event.x(), event.y())) search.dismiss()
         return super.mouseClicked(event, doubleClick)
     }
+
+    fun preeditUpdated(event: PreeditEvent?): Boolean =
+        !fullscreen.visible && search.preeditUpdated(event)
 
     override fun keyPressed(event: KeyEvent): Boolean {
         if (super.keyPressed(event)) return true

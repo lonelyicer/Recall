@@ -7,6 +7,7 @@ import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.CharacterEvent
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.client.input.PreeditEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 
@@ -70,6 +71,9 @@ class RecallScreen(private val parent: Screen?, private val item: Identifier) :
 
     override fun charTyped(event: CharacterEvent): Boolean =
         root.charTyped(event) || super.charTyped(event)
+
+    override fun preeditUpdated(event: PreeditEvent?): Boolean =
+        root.preeditUpdated(event) || super.preeditUpdated(event)
 
     override fun onClose() {
         minecraft.setScreen(parent)

@@ -26,14 +26,31 @@ class MapCanvasComponent(
     private class Transition(
         val outgoing: ContentSnapshot.MapDefinition,
         val rects: Map<Identifier, UiRect>,
-        val camera: MapViewport.Camera,
+        val origin: MapViewport.Camera,
+        val pivot: UiRect?,
         val reverse: Boolean,
     ) {
-        var elapsed = 0f
+        private var elapsed = 0f
+        private var panStart = origin
+        private var panTarget = pivot
+        private var panTime = 0f
         val progress
             get() = RecallDraw.smoothstep(elapsed / DURATION)
 
-        companion object {
+        fun advance(viewport: MapViewport, target: UiRect?, seconds: Float): Boolean {
+            // A new search can redirect the camera without restarting the layer fade.
+            if (panTarget != target) {
+                panStart = viewport.camera()
+                panTarget = target
+                panTime = 0f
+            }
+            elapsed += seconds
+            panTime += seconds
+            viewport.transitionFrom(panStart, target, RecallDraw.smoothstep(panTime / DURATION))
+            return panTime >= DURATION
+        }
+
+        private companion object {
             const val DURATION = 0.34f
         }
     }
@@ -64,6 +81,7 @@ class MapCanvasComponent(
         )
             pendingFocus = null
         if (map != previous) {
+            val nextEngine = map?.let(::MapLayoutEngine)
             if (map?.id != previous?.id) {
                 transition =
                     if (hasFrame && previous != null && map != null) {
@@ -74,7 +92,8 @@ class MapCanvasComponent(
                             previous,
                             previous.nodes.associate { it.id to nodeRect(it) },
                             viewport.camera(),
-                            to >= 0 && to < from,
+                            pendingFocus?.node?.let { nextEngine?.rect(it) },
+                            to in 0..<from,
                         )
                     } else {
                         viewport.fit()
@@ -82,7 +101,7 @@ class MapCanvasComponent(
                     }
             }
             currentMap = map
-            engine = map?.let(::MapLayoutEngine)
+            engine = nextEngine
             panning = false
         }
     }
@@ -92,9 +111,7 @@ class MapCanvasComponent(
         val motion = transition
         val node = pendingFocus?.node
         if (motion != null) {
-            motion.elapsed += seconds
-            viewport.transitionFrom(motion.camera, node?.let(::nodeRect), motion.progress)
-            if (motion.elapsed < Transition.DURATION) return
+            if (!motion.advance(viewport, node?.let(::nodeRect), seconds)) return
             transition = null
         } else if (node != null) {
             viewport.focus(nodeRect(node))
@@ -142,13 +159,10 @@ class MapCanvasComponent(
         if (alpha <= 0.01f) return
         val visuals =
             if (!entering && motion != null) {
-                motion.rects.mapValues { (_, rect) -> flight(rect, progress, false, null) }
+                motion.rects.mapValues { (_, rect) -> flight(rect, progress, false) }
             } else {
-                val target = pendingFocus?.node?.let(::nodeRect)
                 map.nodes.associate { node ->
-                    node.id to
-                        (card?.visualRect(node.id)
-                            ?: flight(nodeRect(node), progress, true, target))
+                    node.id to (card?.visualRect(node.id) ?: flight(nodeRect(node), progress, true))
                 }
             }
         map.edges.forEach { edge ->
@@ -202,8 +216,9 @@ class MapCanvasComponent(
         }
     }
 
-    private fun flight(rect: UiRect, progress: Float, entering: Boolean, target: UiRect?): UiRect {
+    private fun flight(rect: UiRect, progress: Float, entering: Boolean): UiRect {
         val motion = transition ?: return rect
+        if (progress >= 1f) return rect
         val reverse = motion.reverse
         val distance =
             if (reverse) {
@@ -214,8 +229,8 @@ class MapCanvasComponent(
         val scale =
             if (entering) 0.55f + 0.45f * progress
             else if (reverse) 1f - 0.45f * progress else 1f - 0.25f * progress
-        val pivotX = if (entering) target?.centerX ?: 360f else motion.camera.centerX
-        val pivotY = if (entering) target?.centerY ?: 250f else motion.camera.centerY
+        val pivotX = if (entering) motion.pivot?.centerX ?: 360f else motion.origin.centerX
+        val pivotY = if (entering) motion.pivot?.centerY ?: 250f else motion.origin.centerY
         return UiRect(
             pivotX + (rect.centerX - pivotX) * distance - rect.width * scale / 2f,
             pivotY + (rect.centerY - pivotY) * distance - rect.height * scale / 2f,
